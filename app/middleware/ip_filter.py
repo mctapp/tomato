@@ -66,7 +66,9 @@ class IPFilterMiddleware(BaseHTTPMiddleware):
 
         # 2. 관리자 경로 접근 제어
         if self._is_admin_path(request.url.path):
-            if not await self._is_whitelisted(client_ip):
+            # 인증된 사용자는 IP 제한 없이 접근 허용
+            # (실제 인증/권한 검증은 라우트 핸들러에서 수행)
+            if not self._has_valid_token(request) and not await self._is_whitelisted(client_ip):
                 raise HTTPException(
                     status_code=403,
                     detail="Admin access requires whitelisted IP"
@@ -108,6 +110,29 @@ class IPFilterMiddleware(BaseHTTPMiddleware):
 
         # 직접 연결
         return request.client.host if request.client else "unknown"
+
+    def _has_valid_token(self, request: Request) -> bool:
+        """요청에 유효한 JWT 토큰이 있는지 확인"""
+        try:
+            from app.utils.security import decode_token
+            from jose import JWTError
+
+            # 1. 쿠키에서 토큰 확인
+            token = request.cookies.get("access_token")
+
+            # 2. Authorization 헤더에서 토큰 확인
+            if not token:
+                auth_header = request.headers.get("Authorization")
+                if auth_header and auth_header.startswith("Bearer "):
+                    token = auth_header[7:].strip()
+
+            if not token:
+                return False
+
+            payload = decode_token(token)
+            return payload is not None and payload.get("sub") is not None
+        except Exception:
+            return False
 
     def _is_admin_path(self, path: str) -> bool:
         """관리자 경로 확인"""
